@@ -1,0 +1,190 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// User accounts for authentication and profiles
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  passwordHash  String?
+  role          Role      @default(USER)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  sessions      Session[]
+  accounts      Account[]
+  joinRequests  JoinRequest[]
+  survivorPicks SurvivorPick[]
+  predictorPicks PredictorPick[]
+  curatedGameWeeks GameWeek[]
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expires      DateTime
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  @@unique([provider, providerAccountId])
+}
+
+/// Request-to-join workflow
+model JoinRequest {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message   String?
+  status    JoinRequestStatus @default(PENDING)
+  createdAt DateTime @default(now())
+}
+
+/// Global configurable scoring rules (admin editable)
+model ScoringRule {
+  id                      String  @id @default(cuid())
+  correctOutcomePoints    Int     @default(5)   // exact winner or draw
+  correctResultTypePoints Int     @default(3)   // correct type (home/away/draw)
+  correctTeamGoalsPoints  Int     @default(1)   // correct goals for one team
+  updatedAt               DateTime @updatedAt
+}
+
+/// Site-wide settings and theme colors
+model SiteSettings {
+  id           String  @id @default("site")
+  siteName     String  @default("PFP")
+  primaryColor String  @default("#00e5ff")
+  secondaryColor String @default("#7c4dff")
+  accentColor  String  @default("#00ff9d")
+  updatedAt    DateTime @updatedAt
+}
+
+/// A season/week for both games; weekNumber increases chronologically
+model GameWeek {
+  id         String    @id @default(cuid())
+  weekNumber Int
+  startAt    DateTime
+  lockAt     DateTime  // Tuesday 10:00 UK time for predictor selections
+  endAt      DateTime
+  isActive   Boolean   @default(true)
+
+  matches    Match[]
+  survivorPicks SurvivorPick[]
+
+  // Optional curator (previous week's winner) who selects matches
+  curatorUserId String?
+  curator       User?    @relation(fields: [curatorUserId], references: [id])
+}
+
+/// Football teams; minimal to start
+model Team {
+  id      String  @id @default(cuid())
+  name    String  @unique
+  short   String?
+  country String? @default("England")
+
+  homeMatches   Match[]        @relation("HomeTeam")
+  awayMatches   Match[]        @relation("AwayTeam")
+  survivorPicks SurvivorPick[]
+}
+
+/// A single football match in the 10-match predictor
+model Match {
+  id           String    @id @default(cuid())
+  gameWeekId   String
+  gameWeek     GameWeek  @relation(fields: [gameWeekId], references: [id], onDelete: Cascade)
+  homeTeamId   String
+  awayTeamId   String
+  homeTeam     Team      @relation("HomeTeam", fields: [homeTeamId], references: [id])
+  awayTeam     Team      @relation("AwayTeam", fields: [awayTeamId], references: [id])
+  kickoffAt    DateTime
+  // Final score, null until completed
+  homeGoals    Int?
+  awayGoals    Int?
+
+  predictorPicks PredictorPick[]
+
+  @@index([gameWeekId])
+}
+
+/// Survivor game pick: a user selects a unique team for a week
+model SurvivorPick {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gameWeekId String
+  gameWeek   GameWeek @relation(fields: [gameWeekId], references: [id], onDelete: Cascade)
+  teamId     String
+  team       Team     @relation(fields: [teamId], references: [id])
+  // status computed post result
+  outcome    SurvivorOutcome @default(PENDING)
+
+  @@unique([userId, gameWeekId])
+}
+
+/// Predictor game pick per match
+model PredictorPick {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  matchId    String
+  match      Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  predictedHomeGoals Int
+  predictedAwayGoals Int
+  predictedResult    ResultType
+  pointsAwarded      Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([userId, matchId])
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum JoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SurvivorOutcome {
+  PENDING
+  WIN
+  LOSE
+}
+
+enum ResultType {
+  HOME
+  AWAY
+  DRAW
+}
